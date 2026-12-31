@@ -20,6 +20,10 @@ echo "[2/4] Updating KinetiX application..."
 
 rsync -a --delete src/ "$WORK/initramfs/app/"
 
+echo "Building game catalog..."
+
+python3 scripts/game-catalog.py "$WORK/initramfs/app"
+
 echo "[3/4] Compressing initramfs..."
 
 (

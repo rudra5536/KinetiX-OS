@@ -70,6 +70,19 @@ asplayer ./kinetixd &
 asplayer python3 -B local.py &
 while true;do
  asplayer /usr/lib/kinetix/lib/ld-linux-x86-64.so.2 --library-path /usr/lib/kinetix/lib /usr/lib/kinetix/bin/qml /run/kinetix/Main.qml
+
+ result=$?
+
+ if [ "$result" -ge 40 ] && [ "$result" -lt 100 ]; then
+     echo "[Velocity] Game launch request: $result"
+
+     asplayer python3 -B /run/kinetix/launch-game.py "$result"
+
+     echo "[Velocity] Returning to console"
+     sync
+     continue
+ fi
+
  sync
  if [ -d /run/runtime/kx-stop ] || [ -d /run/runtime/kx-restart ];then
    umount /run/player 2>/dev/null

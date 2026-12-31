@@ -15,3 +15,5 @@ disks/
 disks/
 
 backups/
+
+.fontenv/
