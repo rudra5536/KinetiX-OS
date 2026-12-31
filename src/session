@@ -1,0 +1,81 @@
+#!/bin/bash
+# Live VM supervisor. User data only goes to the dedicated opt-in virtual volume.
+export PATH=/usr/bin:/usr/sbin
+exec >/dev/ttyS0 2>&1
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/shm /dev/pts /run/player /run/runtime /run/backup
+mount -t tmpfs tmpfs /dev/shm
+mount -t devpts devpts /dev/pts
+ip link set lo up
+echo "[Velocity] Loading hardware drivers"
+
+for driver in virtio_pci virtio_blk ext4 joydev bochs virtio_net usb-storage vfat; do
+    modprobe "$driver" || echo "[Velocity] Check driver: $driver"
+done
+
+for n in 1 2 3 4 5; do
+    if [ -b /dev/vda ] && [ -b /dev/vdb ]; then
+        break
+    fi
+    sleep 1
+done
+
+echo "[Velocity] Detected storage devices"
+ls -l /dev/vd* 2>/dev/null || true
+blkid /dev/vda /dev/vdb 2>/dev/null || true
+
+sleep 1
+cat /etc/os-release
+ostree admin status
+mount | grep ' on /usr '
+if [ "$(blkid -s LABEL -o value /dev/vda 2>/dev/null)" = KXPLAYER ];then
+ mount -t ext4 -o nosuid,nodev,noexec /dev/vda /run/player && export KXDISK=1
+fi
+# A separately labeled virtual drive can hold manual backups.
+if [ "$(blkid -s LABEL -o value /dev/vdb 2>/dev/null)" = KXBACKUP ];then
+ mount -t ext4 -o nosuid,nodev,noexec /dev/vdb /run/backup && export KXBACKUP=1
+fi
+
+if [ "${KXDISK:-0}" = "1" ]; then
+    echo "[Velocity] Player storage mounted"
+else
+    echo "[Velocity] WARNING: Using temporary player storage"
+fi
+
+if [ "${KXBACKUP:-0}" = "1" ]; then
+    echo "[Velocity] Backup storage mounted"
+else
+    echo "[Velocity] WARNING: Backup storage unavailable"
+fi
+
+if [ -e /sys/class/net/eth0 ];then
+ ip link set eth0 up
+ ip addr add 10.0.2.15/24 dev eth0
+ export KXBRIDGE=1
+fi
+chown 1000:1000 /run/player /run/runtime /run/backup /dev/dri/card* /dev/input/event*
+for j in /dev/input/js*;do [ ! -e "$j" ] || chown 1000:1000 "$j";done
+chmod 700 /run/player /run/runtime /run/backup
+export LANG=C.UTF-8 HOME=/run/player XDG_RUNTIME_DIR=/run/runtime QT_QPA_FB_NO_LIBINPUT=1 QT_QPA_PLATFORM=linuxfb QT_QPA_FB_DRM=1 QT_QUICK_BACKEND=software
+export QT_PLUGIN_PATH=/usr/lib/kinetix/plugins QML_IMPORT_PATH=/usr/lib/kinetix/imports QT_QPA_FONTDIR=/run/kinetix
+for i in /sys/class/input/event*;do
+ case "$(cat "$i/device/name")" in
+ *eyboard*) export QT_QPA_EVDEV_KEYBOARD_PARAMETERS=/dev/input/${i##*/};;
+ *ouse*) export QT_QPA_EVDEV_MOUSE_PARAMETERS=/dev/input/${i##*/};;
+ esac
+done
+cd /run/kinetix
+asplayer(){ setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs "$@"; }
+asplayer ./kinetixd &
+asplayer python3 -B local.py &
+while true;do
+ asplayer /usr/lib/kinetix/lib/ld-linux-x86-64.so.2 --library-path /usr/lib/kinetix/lib /usr/lib/kinetix/bin/qml /run/kinetix/Main.qml
+ sync
+ if [ -d /run/runtime/kx-stop ] || [ -d /run/runtime/kx-restart ];then
+   umount /run/player 2>/dev/null
+   umount /run/backup 2>/dev/null
+   if [ -d /run/runtime/kx-restart ];then /run/kinetix/busybox reboot -f;else /run/kinetix/busybox poweroff -f;fi
+ fi
+ echo 'Restarting console'
+ sleep 2
+done

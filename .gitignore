@@ -1,0 +1,17 @@
+original/
+iso/
+rootfs/
+initramfs/
+builds/
+*.iso
+*.sfs
+*.qcow2
+*.img
+*.log
+
+# KinetiX persistent storage
+disks/
+
+disks/
+
+backups/
