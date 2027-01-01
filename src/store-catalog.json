@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "2048",
+      "title": "2048",
+      "developer": "Libretro contributors",
+      "genre": "Puzzle",
+      "license": "Unlicense",
+      "description": "Combine numbered tiles and reach 2048.",
+      "package": "2048_libretro.so.zip",
+      "source": "https://github.com/libretro/libretro-2048",
+      "size": 30811,
+      "sha256": "659d502bf0e60958d805b499b495243681b288e9a7123f86e0ca40a2c80aebd1",
+      "runtime": "libretro"
+    },
+    {
+      "id": "mrboom",
+      "title": "Mr. Boom",
+      "developer": "Mr. Boom contributors",
+      "genre": "Arcade",
+      "license": "MIT",
+      "description": "A fast-paced multiplayer arcade game.",
+      "package": "mrboom_libretro.so.zip",
+      "source": "https://github.com/Javanaise/mrboom-libretro",
+      "size": 3542434,
+      "sha256": "976076a16f647d5576d47a94a0aa9a1b79e968751b047e19526976e0e557eab0",
+      "runtime": "libretro"
+    }
+  ]
+}

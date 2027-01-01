@@ -26,9 +26,20 @@ def remote(path,body=None):
 def info():
     free=shutil.disk_usage(home).free//1048576
     return dict(name=player.get('name','Rudra'),locked='pin' in player,storage='Data disk' if os.getenv('KXDISK') else 'Live RAM',free=free,backup=bool(os.getenv('KXBACKUP')),linked='name' in player,platform=Path('/etc/os-release').read_text().split('PRETTY_NAME=')[-1].splitlines()[0].strip('"'))
+from system_info import system_info
+
+from store_backend import perform_store
+
+from gallery_backend import gallery_action
+
 def perform(op,d):
     global login,player
     if op=='info':return info()
+    if op == "system-info":
+        if login is None:
+            return {"error": "Choose a player"}
+        return system_info()
+
     if op=='logout':login=None;return {}
     if op=='guest':login=1;return {'ok':True}
     if op in ('enroll','unlock','pair'):
@@ -52,6 +63,30 @@ def perform(op,d):
             return {'error':'Incorrect PIN'}
         tries.clear();login=0;return {'ok':True,**info()}
     if login is None:return {'error':'Choose a player'}
+
+
+    if op.startswith("gallery-"):
+
+        if login is None:
+            return {"error": "Choose a player"}
+
+        if type(login) is int and login in (0, 1):
+            gallery_player = login
+
+        elif login == "guest":
+            gallery_player = 1
+
+        elif login == "owner":
+            gallery_player = 0
+
+        else:
+            return {"error": "Unknown profile format"}
+
+        return gallery_action(op, d, gallery_player)
+
+    if op.startswith("store-"):
+        return perform_store(op, d)
+
     if op=='catalog':
         t=time.monotonic()
         resp=remote('/api/catalog')

@@ -1,3 +1,4 @@
+import "BootState.js" as BootState
 import "GameCatalog.js" as GameCatalog
 
 import QtQuick
@@ -50,6 +51,43 @@ Window {
     property int tabFocus: 0
     property bool navFocus: false
     property bool showMenu: false
+
+    property bool galleryOpen: false
+
+    function openMediaGallery() {
+        if (modal !== "" || bootAnimating)
+            return
+
+        showMenu = false
+        galleryOpen = true
+        mediaGallery.openGallery()
+    }
+
+    property bool restartRequested: false
+
+    Timer {
+        id: screenshotDelay
+        interval: 350
+        repeat: false
+
+        onTriggered: {
+            let file = StandardPaths.writableLocation(
+                StandardPaths.HomeLocation
+            ) + "/capture-" + win.player +
+                "-" + Date.now() + ".png"
+
+            let started = stage.grabToImage(function(result) {
+                if (result.saveToFile(file))
+                    win.toast("Screenshot saved")
+                else
+                    win.toast("Screenshot failed")
+            }, Qt.size(1280,720))
+
+            if (!started)
+                win.toast("Screenshot failed")
+        }
+    }
+
     property int menuIndex: 0
 
     property var sys: ({
@@ -78,6 +116,13 @@ Window {
         property string guestFavorites: "[]"
     }
 
+    Timer {
+        interval: 3000
+        repeat: true
+        running: win.modal === "" && !storePage.visible
+        onTriggered: if (!storePage.fetching) storePage.refresh()
+    }
+
     function loadLibrary() {
         let favorites = []
 
@@ -91,7 +136,23 @@ Window {
             favorites = []
         }
 
-        games = GameCatalog.games.map(function(item) {
+        let seen = {}
+        let additions = []
+        for (let row of storePage.games || []) {
+            let key = String(row.id)
+            if (row.state !== "downloaded" || seen[key] ||
+                (key !== "2048" && key !== "mrboom")) continue
+            seen[key] = true
+            let path = "assets/store/" + key + "/"
+            additions.push(Object.assign({}, row, {
+                id: "store-" + key, storeId: key, installed: true,
+                subtitle: row.genre || "", logo: "",
+                mode: row.mode || (key === "2048" ? "Single player" : ""),
+                cover: Qt.resolvedUrl(path + "cover.png").toString(),
+                hero: Qt.resolvedUrl(path + "hero.png").toString()
+            }))
+        }
+        games = GameCatalog.games.concat(additions).map(function(item) {
             let game = Object.assign({}, item)
 
             game.favorite =
@@ -152,6 +213,11 @@ Window {
         if (!game || !game.installed)
             return
 
+        if (game.storeId === "2048" || game.storeId === "mrboom") {
+            libraryPreferences.sync()
+            storePage.launchRequested(game.storeId)
+            return
+        }
         if (game.launchCode < 40 ||
             game.launchCode >= 100)
             return
@@ -185,10 +251,21 @@ Window {
         onTriggered: notice = ""
     }
 
+    property bool kxOwnerUnlocked: false
+    KxAccount {
+        anchors.fill: parent
+        z: 10000
+        face: mainFont.name
+        owner: win.kxOwnerUnlocked && win.player === 0 && win.modal === "" && win.page === 0
+    }
+
     function welcome(p) {
+        kxOwnerUnlocked = (p === 0)
+
         player = p
         selectedTitle = null
         loadLibrary()
+        storePage.refresh()
 
         modal = ""
         pin = ""
@@ -227,10 +304,14 @@ Window {
     }
 
     function key(k) {
+
+        if (bootAnimating)
+            return
+
         if (modal === "power") {
             if (k === "back") modal = ""
             else if (k === "ok") {
-                api("stop", {}, function(j) {
+                api(restartRequested ? "restart" : "stop", {}, function(j) {
                     if (j.ok) Qt.quit()
                 })
             }
@@ -259,21 +340,49 @@ Window {
             return
         }
 
+
+
+        if (galleryOpen) {
+
+            if (k === "menu") {
+                galleryOpen = false
+                return
+            }
+
+            mediaGallery.handleKey(k)
+            return
+        }
+
         if (k === "menu") {
             showMenu = !showMenu
-            menuIndex = 0
+
+            if (showMenu)
+                refresh()
+
             return
         }
 
         if (showMenu) {
-            if (k === "back") showMenu = false
-            if (k === "down") menuIndex = (menuIndex + 1) % 3
-            if (k === "up") menuIndex = (menuIndex + 2) % 3
-            if (k === "ok") menuAction(menuIndex)
+            quickAccess.handleKey(k)
+            return
+        }
+
+        if (k === "capture") {
+            screenshotDelay.restart()
             return
         }
 
 
+
+        if (page === 2 && !navFocus) {
+            storePage.handleKey(k)
+            return
+        }
+
+        if (page === 3 && !navFocus) {
+            settingsPage.handleKey(k)
+            return
+        }
 
         if (page === 4) {
             detailsPage.handleKey(k)
@@ -330,6 +439,41 @@ Window {
         }
     }
 
+
+    property bool bootAnimating: BootState.firstBoot
+
+    Loader {
+        id: bootLoader
+
+        anchors.fill: parent
+
+        z: 100000
+
+        active: win.bootAnimating
+
+        sourceComponent: Component {
+            BootAnimation {
+                systemReady: win.ready
+
+                onFinished: {
+                    console.log(
+                        "[Velocity] Startup animation complete"
+                    )
+
+                    win.bootAnimating = false
+                    stage.forceActiveFocus()
+                }
+            }
+        }
+
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                win.bootAnimating = false
+                stage.forceActiveFocus()
+            }
+        }
+    }
+
     Component.onCompleted: refresh()
 
     Timer {
@@ -380,7 +524,22 @@ Window {
        pending=false
        if(req.status===200){
          let m=JSON.parse(req.responseText);statusText=m.cpu+" CPU    /    "+m.free+" MiB available"
-         if(m.key)key(m.key)
+         
+        if(m.key) {
+            let input = m.key
+
+            if(settingsPage.invertMenu &&
+               win.modal === "") {
+
+                if(input === "up")
+                    input = "down"
+                else if(input === "down")
+                    input = "up"
+            }
+
+            key(input)
+        }
+
        }else interval=3000
      }
      req.send()
@@ -399,6 +558,45 @@ Window {
         clip: true
         focus: true
   Keys.onPressed:event=>{
+
+            if (win.modal === "" && !win.bootAnimating) {
+
+                if (event.key === Qt.Key_F7) {
+
+                    event.accepted = true
+
+                    if (!event.isAutoRepeat) {
+                        if (win.galleryOpen)
+                            win.galleryOpen = false
+                        else
+                            win.openMediaGallery()
+                    }
+
+                    return
+                }
+
+                if (win.galleryOpen) {
+
+                    if (event.key === Qt.Key_Delete) {
+                        event.accepted = true
+
+                        if (!event.isAutoRepeat)
+                            win.key("trash")
+
+                        return
+                    }
+
+                    if (event.key === Qt.Key_T) {
+                        event.accepted = true
+
+                        if (!event.isAutoRepeat)
+                            win.key("toggleTrash")
+
+                        return
+                    }
+                }
+            }
+
    const keys={};keys[Qt.Key_Return]="ok";keys[Qt.Key_Enter]="ok";keys[Qt.Key_Space]="ok";keys[Qt.Key_Escape]="back";keys[Qt.Key_Backspace]="back";keys[Qt.Key_Left]="left";keys[Qt.Key_Right]="right";keys[Qt.Key_Up]="up";keys[Qt.Key_Down]="down";keys[Qt.Key_Home]="menu";keys[Qt.Key_Tab]="menu";keys[Qt.Key_M]="menu"
    keys[Qt.Key_F8]="capture";keys[Qt.Key_F9]="record";keys[Qt.Key_F10]="replay"
    if(event.key>=Qt.Key_0&&event.key<=Qt.Key_9){key(String(event.key-Qt.Key_0));event.accepted=true;return}
@@ -419,6 +617,8 @@ Window {
 
             TopBar {
                 id: top
+                clock24: settingsPage.clock24
+
 
                 width: parent.width
                 anchors.top: parent.top
@@ -460,7 +660,7 @@ Window {
                 anchors.bottom: bottom.top
 
                 width: parent.width
-                visible: win.page === 2 || win.page === 3
+                visible: false
 
                 Column {
                     anchors.centerIn: parent
@@ -545,6 +745,184 @@ Window {
                 }
             }
 
+
+            SettingsPage {
+                id: settingsPage
+
+                anchors.top: top.bottom
+                anchors.bottom: bottom.top
+
+                width: parent.width
+
+                visible: win.page === 3
+
+                fontName: mainFont.name
+                profileName: win.profileName
+
+                brightness: quickAccess.brightness
+
+                displayWidth: win.width
+                displayHeight: win.height
+
+                gameCount: win.games.filter(
+                    function(game) {
+                        return game.installed === true
+                    }
+                ).length
+
+                navigationFocused: win.navFocus
+
+                onBrightnessRequested: function(value) {
+                    quickAccess.setBrightness(value)
+                }
+
+                onNavigationRequested: {
+                    win.navFocus = true
+                    win.tabFocus = 3
+                }
+
+                onHomeRequested: win.navigate(0)
+
+                onSwitchRequested: win.logout()
+
+                onRestartRequested: {
+                    win.restartRequested = true
+                    win.modal = "power"
+                }
+
+                onPowerRequested: {
+                    win.restartRequested = false
+                    win.modal = "power"
+                }
+
+                onRefreshRequested: {
+                    win.api(
+                        "system-info",
+                        {},
+                        function(data) {
+                            settingsPage.systemData = data
+                        },
+                        true
+                    )
+                }
+            }
+
+
+            Store {
+                id: storePage
+
+                property string kxLibraryStamp: ""
+                onGamesChanged: {
+                    let stamp = JSON.stringify((storePage.games || []).filter(
+                        function(g) { return g.state === "downloaded" }))
+                    if (stamp === kxLibraryStamp) return
+                    kxLibraryStamp = stamp
+                    win.loadLibrary()
+                    if (win.selectedTitle && win.selectedTitle.storeId) {
+                        let oldId = win.selectedTitle.id
+                        let current = win.games.find(function(g) { return g.id === oldId })
+                        if (!current && win.page === 4) win.page = 1
+                        win.selectedTitle = current || null
+                    }
+                }
+
+                onLaunchRequested: function(gameId) {
+
+                    if (gameId === "2048") {
+
+                        Qt.exit(110)
+
+                    } else if (gameId === "mrboom") {
+
+                        Qt.exit(111)
+
+                    } else {
+
+                        win.toast("Unsupported game")
+                    }
+                }
+
+
+                anchors.top: top.bottom
+                anchors.bottom: bottom.top
+
+                width: parent.width
+
+                visible: win.page === 2
+
+                fontName: mainFont.name
+                navigationFocused: win.navFocus
+
+                property bool fetching: false
+
+                onNavigationRequested: {
+                    win.tabFocus = 2
+                    win.navFocus = true
+                }
+
+                onHomeRequested: win.navigate(0)
+
+                onRequest: function(operation, data) {
+
+                    if (operation === "store-list") {
+
+                        if (fetching)
+                            return
+
+                        fetching = true
+
+                        let r = new XMLHttpRequest()
+
+                        r.open(
+                            "POST",
+                            "http://127.0.0.1:47823/store-list"
+                        )
+
+                        r.setRequestHeader(
+                            "Content-Type",
+                            "application/json"
+                        )
+
+                        r.onreadystatechange = function() {
+
+                            if (r.readyState !== 4)
+                                return
+
+                            storePage.fetching = false
+                            storePage.loading = false
+
+                            try {
+                                let result = JSON.parse(
+                                    r.responseText
+                                )
+
+                                if (result.games &&
+                                    JSON.stringify(storePage.games) !==
+                                    JSON.stringify(result.games))
+                                    storePage.games = result.games
+
+                            } catch(e) {
+                                console.log(
+                                    "Store service unavailable"
+                                )
+                            }
+                        }
+
+                        r.send("{}")
+
+                    } else {
+
+                        win.api(
+                            operation,
+                            data,
+                            function(result) {
+                                storePage.refresh()
+                            }
+                        )
+                    }
+                }
+            }
+
             BottomBar {
                 id: bottom
 
@@ -559,78 +937,76 @@ Window {
             }
         }
 
-        Rectangle {
-            anchors.fill: parent
-            color: "#99000000"
-            visible: win.showMenu
 
-            MouseArea {
-                anchors.fill: parent
-                onClicked: win.showMenu = false
+
+        Rectangle {
+            id: nightLightOverlay
+
+            anchors.fill: parent
+
+            color: "#FF963D"
+
+            opacity: settingsPage.nightLight ? 0.13 : 0
+
+            visible: opacity > 0 && win.modal === ""
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: settingsPage.reducedMotion
+                              ? 0 : 250
+                }
+            }
+        }
+
+        Rectangle {
+            id: screenDimmer
+
+            anchors.fill: parent
+            color: "black"
+
+            opacity: (100 - quickAccess.brightness) / 100
+
+            visible: opacity > 0 && win.modal === ""
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: 100
+                }
+            }
+        }
+
+        QuickAccess {
+            id: quickAccess
+            reducedMotion: settingsPage.reducedMotion
+
+
+            anchors.fill: parent
+
+            opened: win.showMenu
+
+            fontName: mainFont.name
+
+            systemStatus: win.statusText
+            storageName: win.sys.storage || ""
+            freeStorage: win.sys.free || 0
+
+            onCloseRequested: win.showMenu = false
+
+            onScreenshotRequested: screenshotDelay.restart()
+
+            onGalleryRequested: win.openMediaGallery()
+
+
+            onSwitchRequested: win.logout()
+
+            onPowerRequested: {
+                win.restartRequested = false
+                win.modal = "power"
             }
 
-            Rectangle {
-                width: 380
-                height: parent.height
-                anchors.right: parent.right
-                color: "#111D2A"
-
-                MouseArea {
-                    anchors.fill: parent
-                }
-
-                Column {
-                    x: 24
-                    y: 60
-                    spacing: 12
-
-                    Label {
-                        text: "Menu"
-                        font.pixelSize: 28
-                        font.bold: true
-                    }
-
-                    Label {
-                        text: win.profileName
-
-                        color: theme.secondary
-                    }
-
-                    Item {
-                        width: 1
-                        height: 20
-                    }
-
-                    Repeater {
-                        model: ["Home", "Switch player", "Power off"]
-
-                        Rectangle {
-                            required property int index
-                            required property string modelData
-
-                            width: 332
-                            height: 55
-                            radius: 4
-
-                            color: win.menuIndex === index
-                                   ? "#263442" : "transparent"
-
-                            border.width: win.menuIndex === index ? 2 : 0
-                            border.color: "white"
-
-                            Label {
-                                x: 18
-                                anchors.verticalCenter:
-                                    parent.verticalCenter
-                                text: modelData
-                            }
-
-                            Tap {
-                                onClicked: win.menuAction(index)
-                            }
-                        }
-                    }
-                }
+            onRestartRequested: {
+                win.restartRequested = true
+                win.modal = "power"
             }
         }
 
@@ -678,7 +1054,7 @@ Window {
                 spacing: 24
 
                 Label {
-                    text: "Power off KinetiX?"
+                    text: win.restartRequested ? "Restart KinetiX?" : "Power off KinetiX?"
                     font.pixelSize: 34
                     font.bold: true
                 }
@@ -687,6 +1063,48 @@ Window {
                     text: "Enter to confirm   ·   Esc to cancel"
                     color: theme.secondary
                 }
+            }
+        }
+
+
+        MediaGallery {
+            id: mediaGallery
+
+            anchors.fill: parent
+
+            visible: win.galleryOpen &&
+                     win.modal === ""
+
+            fontName: mainFont.name
+
+            z: 500
+
+            onCloseRequested: {
+                win.galleryOpen = false
+                stage.forceActiveFocus()
+            }
+
+            onRequest: function(operation, data) {
+
+                win.api(
+                    operation,
+                    data,
+                    function(result) {
+
+                        if (operation === "gallery-list") {
+                            mediaGallery.receive(result)
+                            return
+                        }
+
+                        if (result.ok) {
+                            mediaGallery.refresh()
+                        } else {
+                            mediaGallery.errorText =
+                                result.error ||
+                                "Gallery operation failed"
+                        }
+                    }
+                )
             }
         }
 
@@ -707,5 +1125,14 @@ Window {
                 text: win.notice
             }
         }
+    }
+
+
+    PerformanceHUD {
+        id: shellPerformanceHUD
+
+        visible: win.modal === "" && !win.bootAnimating
+
+        showCore: false
     }
 }

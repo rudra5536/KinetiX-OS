@@ -7,6 +7,9 @@ Rectangle {
     Theme { id: theme }
 
     property int currentTab: 0
+    property bool clock24: false
+    property date clockTime: new Date()
+
     property int focusTab: 0
     property string profileName: "Guest"
     property string fontName: ""
@@ -56,7 +59,7 @@ Rectangle {
 
             anchors.verticalCenter: parent.verticalCenter
 
-            text: Qt.formatTime(new Date(), "h:mm AP")
+            text: Qt.formatTime(root.clockTime, root.clock24 ? "HH:mm" : "h:mm AP")
             color: theme.primary
             font.family: root.fontName
             font.pixelSize: 18
@@ -67,8 +70,7 @@ Rectangle {
                 running: true
                 repeat: true
 
-                onTriggered: clock.text =
-                    Qt.formatTime(new Date(), "h:mm AP")
+                onTriggered: root.clockTime = new Date()
             }
         }
 

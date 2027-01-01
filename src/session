@@ -48,11 +48,15 @@ else
     echo "[Velocity] WARNING: Backup storage unavailable"
 fi
 
-if [ -e /sys/class/net/eth0 ];then
- ip link set eth0 up
- ip addr add 10.0.2.15/24 dev eth0
- export KXBRIDGE=1
+
+echo "[Velocity] Initializing internet"
+
+/bin/bash /run/kinetix/network-init.sh || echo "[Network] Initialization failed"
+
+if [ ! -s /etc/pki/tls/certs/ca-bundle.crt ]; then
+    export SSL_CERT_FILE=/run/kinetix/certificates/ca-certificates.crt
 fi
+
 chown 1000:1000 /run/player /run/runtime /run/backup /dev/dri/card* /dev/input/event*
 for j in /dev/input/js*;do [ ! -e "$j" ] || chown 1000:1000 "$j";done
 chmod 700 /run/player /run/runtime /run/backup
@@ -68,10 +72,53 @@ cd /run/kinetix
 asplayer(){ setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs "$@"; }
 asplayer ./kinetixd &
 asplayer python3 -B local.py &
+
+echo "[Velocity] Starting performance monitor"
+
+asplayer python3 -B /run/kinetix/performance.py &
+
+
+asplayer python3 -B network-test.py &
+
+echo "[Velocity] Preparing startup animation"
+
+printf 'var firstBoot = true;\n' > /run/kinetix/BootState.js
+
 while true;do
- asplayer /usr/lib/kinetix/lib/ld-linux-x86-64.so.2 --library-path /usr/lib/kinetix/lib /usr/lib/kinetix/bin/qml /run/kinetix/Main.qml
+ asplayer python3 -B /run/kinetix/account.py /usr/lib/kinetix/lib/ld-linux-x86-64.so.2 --library-path /usr/lib/kinetix/lib /usr/lib/kinetix/bin/qml /run/kinetix/Main.qml
+
 
  result=$?
+
+ printf 'var firstBoot = false;\n' > /run/kinetix/BootState.js
+
+
+ case "$result" in
+
+    110)
+        echo "[Runtime] Launching 2048"
+
+        asplayer python3 -B             /run/kinetix/retro_runtime.py 2048
+
+        echo "[Runtime] Exit code: $?"
+
+        sync
+        continue
+        ;;
+
+    111)
+        echo "[Runtime] Launching Mr. Boom"
+
+        asplayer python3 -B             /run/kinetix/retro_runtime.py mrboom
+
+        echo "[Runtime] Exit code: $?"
+
+        sync
+        continue
+        ;;
+
+ esac
+
 
  if [ "$result" -ge 40 ] && [ "$result" -lt 100 ]; then
      echo "[Velocity] Game launch request: $result"

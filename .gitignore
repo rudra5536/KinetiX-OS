@@ -17,3 +17,5 @@ disks/
 backups/
 
 .fontenv/
+
+store-server/packages/

@@ -88,7 +88,7 @@ qemu-system-x86_64 \
     -display none \
     -vnc 127.0.0.1:0 \
     -serial file:builds/boot.log \
-    -nic none &
+    -nic user,model=virtio-net-pci,mac=52:54:00:4b:58:01,ipv6=off &
 
 VM_PID=$!
 

@@ -93,6 +93,11 @@ Item {
         grid.positionViewAtBeginning()
     }
 
+    onFilteredGamesChanged: {
+        selectedGame = Math.max(0, Math.min(selectedGame, filteredGames.length - 1))
+        if (!filteredGames.length && zone === 1) zone = 0
+    }
+
     function openGame(index) {
         if (index < 0 || index >= filteredGames.length)
             return
